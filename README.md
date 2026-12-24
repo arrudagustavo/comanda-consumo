@@ -78,9 +78,10 @@ A regra de negócio fica isolada em `js/core.js` (não mexe na tela nem no armaz
 - Busca por nome ou número; detalhes em modo somente leitura.
 
 **Planilha do Google (cópia automática)**
-- Indicador no topo das telas: **Salvo 21:34** (verde), **Salvando…**, **3 sem enviar** (âmbar, sem internet), **Erro na planilha** (vermelho) ou **Sem planilha**. Tocar nele abre a tela de Backup.
+- Indicador no topo das telas: **Salvo 21:34** (verde), **Salvando…**, **3 sem enviar** (âmbar, sem internet) ou **Erro na planilha** (vermelho). Tocar nele abre a tela de Backup.
 - Sem internet, as alterações ficam numa fila guardada no aparelho (sobrevive a fechar o app) e são enviadas sozinhas quando a conexão volta.
-- **ENVIAR AGORA**, **ABRIR A PLANILHA** e **TRAZER DADOS DA PLANILHA** (recupera tudo em um aparelho apagado ou novo).
+- Link da planilha embutido: o celular já abre conectado. Aparelho vazio (novo ou apagado) recupera tudo sozinho.
+- **ENVIAR AGORA**, **ABRIR A PLANILHA** e **TRAZER DADOS DA PLANILHA**.
 - A numeração nunca se repete: se a planilha estiver à frente (ex.: aparelho apagado), o app continua dela.
 
 **Backup / configurações**
@@ -119,16 +120,19 @@ Também verificados: preço diferente com confirmação, agrupamento por nome, d
 
 | Cenário | Resultado |
 |---------|-----------|
-| Link errado, link `/dev` e chave errada → mensagem clara, nada é salvo | ✅ |
-| Conectar com 3 comandas no aparelho → as 3 aparecem nas abas Comandas e Itens | ✅ |
+| Celular novo abre o link e já usa: conecta sozinho, comanda aparece na planilha | ✅ |
+| Celular apagado abre o app → recupera sozinho, dados idênticos, numeração continua | ✅ |
+| Celular apagado abre sem internet → recupera sozinho quando a internet volta | ✅ |
+| Celular que já tinha comandas → envia tudo para a planilha sozinho | ✅ |
+| "Apagar todos os dados" (só o aparelho) → não volta sozinho depois | ✅ |
 | Lançar consumo → indicador "Salvando…" e, em ~2 s, "Salvo" com a planilha atualizada | ✅ |
 | DESFAZER depois do envio → a planilha volta ao valor anterior | ✅ |
 | Sem internet: lançar, abrir comanda, fechar e reabrir o app → "2 sem enviar"; internet volta → enviado sozinho em 4 s | ✅ |
-| iPhone apagado → conectar de novo → "TRAZER DA PLANILHA" → dados idênticos e numeração continua | ✅ |
+| "TRAZER DA PLANILHA" manual → dados idênticos e numeração continua | ✅ |
 | Excluir comanda vazia e fechar comanda → refletido na planilha | ✅ |
 | Apagar tudo sem marcar a planilha → planilha intacta, próxima comanda continua a numeração | ✅ |
 | Apagar tudo marcando a planilha → os dois zerados; sem internet → nada é apagado | ✅ |
-| Chave trocada no script → indicador vermelho; corrigido → reenviado sozinho | ✅ |
+| Planilha recusando o envio → indicador vermelho; corrigido → reenviado sozinho | ✅ |
 | Nomes como `=SOMA(1;2)` ou `001` → gravados como texto, voltam iguais | ✅ |
 
 Para rodar os testes automáticos (precisa do [Node.js](https://nodejs.org)):
@@ -141,25 +145,28 @@ node --test
 
 ## Cópia automática no Google Planilhas
 
-Recomendado. O aparelho continua sendo o "caixa" (rápido e funciona sem internet) e a planilha recebe uma cópia de cada alteração em poucos segundos.
+O aparelho continua sendo o "caixa" (rápido e funciona sem internet) e a planilha recebe uma cópia de cada alteração em poucos segundos.
 
-### Configurar (uma vez só, ~5 minutos, no computador)
+**O link da planilha já vem embutido no app** (em `js/sync.js`, na linha `URL_PLANILHA`). Quem abre o site já está conectado: **não há nada para configurar no celular** e não há senha.
 
-1. Crie uma planilha nova no Google Planilhas (<https://sheets.new>), com o nome que quiser, por exemplo **Comandas do Bar**.
-2. Na planilha, vá em **Extensões → Apps Script**.
-3. Apague o código que aparece e cole **todo** o conteúdo do arquivo [`google-apps-script/Codigo.gs`](google-apps-script/Codigo.gs).
-4. Na linha `var CHAVE = 'TROQUE-POR-UMA-SENHA';`, troque o texto entre aspas por uma senha sua (ex.: `var CHAVE = 'barbearia-2027-xyz';`). Clique no ícone de salvar.
-   - **Não** coloque a sua senha no arquivo do GitHub: troque só no Apps Script.
-5. Clique em **Implantar → Nova implantação**. Na engrenagem ao lado de "Selecionar tipo", escolha **App da Web**.
-   - **Executar como:** Eu
-   - **Quem pode acessar:** Qualquer pessoa
-6. Clique em **Implantar** e autorize o acesso à sua conta. Se aparecer "O Google não verificou este app", clique em **Avançado → Acessar (não seguro)**: o "app" é o seu próprio script, que só mexe nesta planilha.
-7. Copie o **URL do app da Web** (termina em `/exec`). Mande para o iPhone (por exemplo pelo WhatsApp para você mesmo).
-8. No iPhone, abra o app → **Backup** → cole o link e a chave → **CONECTAR PLANILHA**.
+> Como não há senha, quem descobrir o endereço do site ou do script consegue ver e alterar as comandas. Não divulgue o link do site.
 
-Pronto: as abas **Comandas**, **Itens** e **Controle** são criadas sozinhas na planilha.
+### Atualizar o script da planilha (obrigatório nesta versão)
 
-> **Guarde o link e a chave** (por exemplo numa nota). São eles que trazem os dados de volta se o iPhone for apagado. O link pode ser visto de novo em **Implantar → Gerenciar implantações**.
+A planilha já foi criada e implantada. Como a versão nova não usa mais senha, o script precisa ser atualizado **mantendo o mesmo link**:
+
+1. Abra a planilha → **Extensões → Apps Script**.
+2. Apague todo o código e cole o conteúdo novo de [`google-apps-script/Codigo.gs`](google-apps-script/Codigo.gs). Salve (ícone de disquete).
+3. **Implantar → Gerenciar implantações** → clique no **lápis** (editar) → em **Versão**, escolha **Nova versão** → **Implantar**.
+   - **Não** use "Nova implantação": ela cria um link diferente e o app deixaria de enviar.
+4. Para conferir: abrir o link `/exec` no navegador deve mostrar `"Script ativo (versão 2)"`.
+
+### Montar do zero (se um dia precisar de outra planilha)
+
+1. Crie uma planilha no Google Planilhas e vá em **Extensões → Apps Script**.
+2. Cole o conteúdo de `google-apps-script/Codigo.gs` e salve.
+3. **Implantar → Nova implantação → App da Web**. Executar como: **Eu**. Quem pode acessar: **Qualquer pessoa**. Autorize (se aparecer "O Google não verificou este app": **Avançado → Acessar**; o "app" é o seu próprio script).
+4. Copie o **URL do app da Web** (termina em `/exec`), coloque em `URL_PLANILHA` no `js/sync.js`, aumente a versão em `sw.js` e publique de novo no GitHub Pages.
 
 > **Conta do Google de empresa (Google Workspace):** se a opção "Qualquer pessoa" não aparecer, o administrador bloqueou. Use uma conta Gmail pessoal para a planilha.
 
@@ -173,9 +180,9 @@ As colunas ocultas **ID** e **Dados** servem para restaurar o aplicativo: não e
 
 ### Se o iPhone perder os dados (ou trocar de aparelho)
 
-1. Abra o app → **Backup** → cole o mesmo link e a mesma chave → **CONECTAR PLANILHA**.
-2. O app avisa que a planilha já tem comandas → **TRAZER DA PLANILHA** → confirme.
-3. Tudo volta, inclusive as comandas abertas, e a numeração continua de onde parou.
+É só abrir o app com internet: um aparelho vazio **recupera sozinho** todas as comandas da planilha (inclusive as abertas) e a numeração continua de onde parou. Se abrir sem internet, ele recupera assim que a conexão voltar.
+
+O botão **Backup → TRAZER DADOS DA PLANILHA** continua disponível para forçar a recuperação a qualquer momento.
 
 ### Atualizar o script no futuro
 
@@ -240,9 +247,8 @@ Envie os arquivos alterados para o repositório e, em `sw.js`, aumente a versão
 **Importante sobre os dados**
 
 - O app grava primeiro no iPhone, dentro do navegador. Com a planilha conectada, uma cópia vai sozinha para o Google: confira o indicador **Salvo HH:MM** no topo da tela.
-- O ícone da Tela de Início e o Safari guardam dados **separados**. Conecte a planilha **no ícone** (que é onde você vai usar).
-- Limpar os dados do Safari ou ficar muitos dias sem abrir o app pode apagar os dados do iPhone. Com a planilha, é só usar **TRAZER DADOS DA PLANILHA**.
-- Sem planilha conectada, exporte o backup (**Backup → EXPORTAR BACKUP (JSON)**) ao final de cada noite.
+- O ícone da Tela de Início e o Safari guardam dados separados, mas não tem problema: ao abrir o ícone pela primeira vez, ele busca sozinho na planilha tudo o que foi feito no Safari.
+- Limpar os dados do Safari ou ficar muitos dias sem abrir o app pode apagar os dados do iPhone. Com a planilha, eles voltam sozinhos ao abrir o app com internet.
 
 **Antes da primeira noite de uso**, depois de testar à vontade, use **Backup → APAGAR TODOS OS DADOS** marcando **Apagar também a planilha do Google**, para começar com a numeração do #1 e a planilha limpa.
 
@@ -264,7 +270,7 @@ Para testar a cópia para a planilha sem conta Google, rode em outro terminal a 
 node tests/servidor-planilha-falsa.js
 ```
 
-No app, em **Backup**, use o link `http://127.0.0.1:8766/exec` e a chave `teste123`. O conteúdo das abas simuladas aparece em <http://127.0.0.1:8766/__planilha>.
+No computador (`localhost`) o link embutido **não** é usado, para que testes nunca gravem na planilha real. Em **Backup**, cole o link `http://127.0.0.1:8766/exec` (planilha simulada). O conteúdo das abas simuladas aparece em <http://127.0.0.1:8766/__planilha>.
 
 ---
 

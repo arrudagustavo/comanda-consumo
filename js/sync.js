@@ -15,9 +15,21 @@
 (function () {
   'use strict';
 
+  /*
+   * Link do "App da Web" da planilha (Apps Script). Já vem embutido: quem abre o
+   * site já está conectado, sem configurar nada.
+   * Se um dia o link mudar, troque aqui e publique de novo no GitHub Pages.
+   */
+  var URL_PLANILHA = 'https://script.google.com/macros/s/AKfycbziOGPctgaHis2GZlHgNMKxHPDEtjDdHasbRCeeifxsxbvUwA2IcA4GlCr7wc0ioY9Nrg/exec';
+
   var PREFIXO = 'comandas-barbearia:';
   var CHAVE_CONFIG = PREFIXO + 'planilha:v1';
   var CHAVE_FILA = PREFIXO + 'fila:v1';
+  // No computador de desenvolvimento (localhost) o link embutido NÃO é usado, para
+  // testes nunca gravarem na planilha de verdade. Para testar, defina esta chave
+  // com o link da planilha simulada (tests/servidor-planilha-falsa.js).
+  var CHAVE_TESTE = PREFIXO + 'planilha-teste';
+  var EM_DESENVOLVIMENTO = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
   var ESPERA_ALTERACAO = 1200;   // agrupa toques rápidos em um só envio
   var TEMPO_LIMITE = 30000;
@@ -54,9 +66,23 @@
     }
   }
 
+  function urlEmbutida() {
+    if (!EM_DESENVOLVIMENTO) return URL_PLANILHA;
+    try { return window.localStorage.getItem(CHAVE_TESTE) || ''; } catch (e) { return ''; }
+  }
+
+  /** { url, embutida, planilhaUrl, conectadaEm } ou null se não houver planilha. */
   function config() {
-    var c = lerJson(CHAVE_CONFIG);
-    return c && typeof c.url === 'string' && typeof c.chave === 'string' && c.url && c.chave ? c : null;
+    var salvo = lerJson(CHAVE_CONFIG) || {};
+    var url = urlEmbutida();
+    if (url) return { url: url, embutida: true, planilhaUrl: salvo.planilhaUrl || '', conectadaEm: salvo.conectadaEm || null };
+    return typeof salvo.url === 'string' && salvo.url ? salvo : null;
+  }
+
+  function salvarConfig(extra) {
+    var salvo = lerJson(CHAVE_CONFIG) || {};
+    Object.keys(extra).forEach(function (k) { salvo[k] = extra[k]; });
+    return gravarJson(CHAVE_CONFIG, salvo);
   }
 
   function filaVazia() {
@@ -176,7 +202,7 @@
 
   function requisitar(cfg, corpo, opcoes) {
     opcoes = opcoes || {};
-    var texto = JSON.stringify(Object.assign({ chave: cfg.chave }, corpo));
+    var texto = JSON.stringify(corpo);
     var controle = typeof AbortController === 'function' ? new AbortController() : null;
     var limite = setTimeout(function () { if (controle) controle.abort(); }, opcoes.tempoLimite || TEMPO_LIMITE);
     var init = {
@@ -327,15 +353,40 @@
   /* ------------------------------------------------------------------ */
 
   /**
-   * Testa o link e a chave. Se a planilha responder, salva a configuração
-   * e marca todas as comandas do aparelho para envio.
+   * Primeira conversa deste aparelho com a planilha embutida: confere se ela
+   * responde, guarda o endereço da planilha e acerta a numeração.
    * Resolve com { comandasNaPlanilha, proximoNumero, planilhaUrl }.
    */
-  function conectar(url, chave) {
+  function primeiraConexao() {
+    var cfg = config();
+    if (!cfg) return Promise.reject(ErroSync('config', 'Planilha não configurada.'));
+    return requisitar(cfg, { acao: 'status' }).then(function (resp) {
+      salvarConfig({ planilhaUrl: typeof resp.planilhaUrl === 'string' ? resp.planilhaUrl : '' });
+      aplicarNumero(resp.proximoNumero);
+      return { comandasNaPlanilha: resp.comandas || 0, proximoNumero: resp.proximoNumero, planilhaUrl: resp.planilhaUrl || '' };
+    });
+  }
+
+  /** Marca que este aparelho já fez a primeira conexão (não restaura sozinho de novo). */
+  function concluirPrimeiraConexao() {
+    salvarConfig({ conectadaEm: Date.now() });
+    avisar();
+  }
+
+  function precisaPrimeiraConexao() {
+    var cfg = config();
+    return !!(cfg && cfg.embutida && !cfg.conectadaEm);
+  }
+
+  /**
+   * (Sem link embutido) Testa o link colado. Se a planilha responder, salva a
+   * configuração e marca todas as comandas do aparelho para envio.
+   * Resolve com { comandasNaPlanilha, proximoNumero, planilhaUrl }.
+   */
+  function conectar(url) {
     var cfg;
     try {
-      cfg = { url: validarUrl(url), chave: String(chave || '').trim() };
-      if (!cfg.chave) throw ErroSync('config', 'Digite a chave (a mesma senha escrita no script).');
+      cfg = { url: validarUrl(url) };
     } catch (e) {
       return Promise.reject(e);
     }
@@ -359,7 +410,7 @@
 
   function desconectar() {
     if (timer) { clearTimeout(timer); timer = null; }
-    gravarJson(CHAVE_CONFIG, null);
+    if (!(config() || {}).embutida) gravarJson(CHAVE_CONFIG, null);
     gravarJson(CHAVE_FILA, null);
     tentativas = 0;
     avisar();
@@ -440,6 +491,10 @@
     iniciar: iniciar,
     config: config,
     configurado: function () { return !!config(); },
+    embutida: function () { return !!(config() || {}).embutida; },
+    primeiraConexao: primeiraConexao,
+    concluirPrimeiraConexao: concluirPrimeiraConexao,
+    precisaPrimeiraConexao: precisaPrimeiraConexao,
     registrarAlteracao: registrarAlteracao,
     marcarTudo: marcarTudo,
     limparFila: limparFila,
@@ -451,6 +506,7 @@
     status: status,
     validarUrl: validarUrl,
     CHAVE_CONFIG: CHAVE_CONFIG,
-    CHAVE_FILA: CHAVE_FILA
+    CHAVE_FILA: CHAVE_FILA,
+    CHAVE_TESTE: CHAVE_TESTE
   };
 })();

@@ -7,7 +7,7 @@
  * (Os dados das comandas ficam no LocalStorage e o envio para a planilha do
  * Google é feito direto pelo app: nada disso passa por aqui.)
  */
-var VERSAO = 'comandas-v1.1.0';
+var VERSAO = 'comandas-v1.2.0';
 var ARQUIVOS = [
   './',
   './index.html',

@@ -9,12 +9,10 @@ var assert = require('node:assert/strict');
 var core = require('../js/core.js');
 var falsa = require('./planilha-falsa.js');
 
-var CHAVE = 'senha-de-teste-123';
-
-function novoScript() { return falsa.carregarScript({ chave: CHAVE }); }
+function novoScript() { return falsa.carregarScript(); }
 
 function enviar(s, comandas, extras) {
-  var corpo = Object.assign({ chave: CHAVE, acao: 'sincronizar', comandas: comandas, excluidas: [], proximoNumero: 1 }, extras || {});
+  var corpo = Object.assign({ acao: 'sincronizar', comandas: comandas, excluidas: [], proximoNumero: 1 }, extras || {});
   return s.chamar(corpo);
 }
 
@@ -43,18 +41,17 @@ test('GET responde que o script está ativo', function () {
   assert.equal(r.app, 'comandas-barbearia');
 });
 
-test('recusa enquanto a CHAVE padrão não for trocada', function () {
-  var s = falsa.carregarScript({});
-  var r = s.chamar({ chave: 'TROQUE-POR-UMA-SENHA', acao: 'status' });
-  assert.equal(r.ok, false);
-  assert.match(r.erro, /Troque a CHAVE/);
-  assert.equal(s.planilha.getSheetByName('Comandas'), null, 'não deve criar abas');
+test('funciona sem chave (o link é a única configuração)', function () {
+  var s = novoScript();
+  var r = s.chamar({ acao: 'status' });
+  assert.equal(r.ok, true, r.erro);
+  assert.equal(r.comandas, 0);
+  assert.equal(r.versao, 2);
 });
 
-test('recusa chave incorreta, ação desconhecida e corpo inválido', function () {
+test('recusa ação desconhecida e corpo inválido', function () {
   var s = novoScript();
-  assert.match(s.chamar({ chave: 'errada', acao: 'status' }).erro, /Chave incorreta/);
-  assert.match(s.chamar({ chave: CHAVE, acao: 'apagar-tudo' }).erro, /Ação desconhecida/);
+  assert.match(s.chamar({ acao: 'apagar-tudo' }).erro, /Ação desconhecida/);
   assert.equal(s.chamar('isto não é json').ok, false);
   assert.equal(s.travas.ativas, 0, 'a trava sempre é liberada');
 });
@@ -98,7 +95,7 @@ test('primeira sincronização cria as abas, remove a "Página1" vazia e grava c
   assert.equal(aba.formatos['1,12'], '@');
   assert.ok(aba.colunasOcultas[12] && aba.colunasOcultas[13], 'ID e Dados ficam ocultos');
 
-  var st = s.chamar({ chave: CHAVE, acao: 'status' });
+  var st = s.chamar({ acao: 'status' });
   assert.equal(st.comandas, 2);
   assert.equal(st.proximoNumero, 3);
   assert.ok(st.ultimaSyncEm > 0);
@@ -139,7 +136,7 @@ test('baixar devolve exatamente as comandas enviadas (restauração)', function 
   var s = novoScript();
   var dados = montarDados();
   enviar(s, dados.comandas, { proximoNumero: dados.proximoNumero });
-  var r = s.chamar({ chave: CHAVE, acao: 'baixar' });
+  var r = s.chamar({ acao: 'baixar' });
   assert.equal(r.ok, true, r.erro);
   assert.deepEqual(r.avisos, []);
   var porId = function (lista) { return lista.slice().sort(function (a, b) { return a.numero - b.numero; }); };
@@ -158,7 +155,7 @@ test('nomes que parecem fórmula ou número voltam iguais', function () {
   core.adicionarConsumo(c, { nome: '+1 dose', quantidade: 1, precoCentavos: null }, 3);
   enviar(s, dados.comandas);
   assert.equal(linhasDe(s, 'Comandas')[0][1], '=SOMA(1;2)');
-  var r = s.chamar({ chave: CHAVE, acao: 'baixar' });
+  var r = s.chamar({ acao: 'baixar' });
   assert.deepEqual(r.dados.comandas[0], JSON.parse(JSON.stringify(c)));
 });
 
@@ -167,7 +164,7 @@ test('a numeração da planilha nunca diminui', function () {
   enviar(s, [], { proximoNumero: 57 });
   var r = enviar(s, [], { proximoNumero: 1 });
   assert.equal(r.proximoNumero, 57);
-  assert.equal(s.chamar({ chave: CHAVE, acao: 'baixar' }).dados.proximoNumero, 57);
+  assert.equal(s.chamar({ acao: 'baixar' }).dados.proximoNumero, 57);
 });
 
 test('comanda inválida é recusada sem gravar nada', function () {
@@ -203,13 +200,13 @@ test('lote grande (envio inicial) grava tudo de uma vez e preserva o que já est
   var ids = {};
   cmd.forEach(function (l) { assert.ok(!ids[l[11]], 'sem IDs repetidos'); ids[l[11]] = true; });
   // Restaurar traz as 119.
-  assert.equal(s.chamar({ chave: CHAVE, acao: 'baixar' }).dados.comandas.length, 119);
+  assert.equal(s.chamar({ acao: 'baixar' }).dados.comandas.length, 119);
 });
 
 test('aba pequena: cresce ao gravar e limpa (sem erro) ao excluir a última linha', function () {
   var planilha = new falsa.Planilha();
-  var s = falsa.carregarScript({ chave: CHAVE, planilha: planilha });
-  s.chamar({ chave: CHAVE, acao: 'status' }); // cria as abas
+  var s = falsa.carregarScript({ planilha: planilha });
+  s.chamar({ acao: 'status' }); // cria as abas
   planilha.getSheetByName('Comandas').maxLinhas = 2;
   planilha.getSheetByName('Itens').maxLinhas = 2;
   var dados = montarDados();
@@ -227,7 +224,7 @@ test('coluna Dados danificada gera aviso e não impede a restauração das outra
   enviar(s, dados.comandas);
   var aba = s.planilha.getSheetByName('Comandas');
   aba.getRange(2, 13, 1, 1).setValues([['{quebrado']]);
-  var r = s.chamar({ chave: CHAVE, acao: 'baixar' });
+  var r = s.chamar({ acao: 'baixar' });
   assert.equal(r.ok, true);
   assert.equal(r.dados.comandas.length, 1);
   assert.equal(r.avisos.length, 1);
@@ -237,9 +234,9 @@ test('limpar apaga as comandas da planilha e reinicia a numeração', function (
   var s = novoScript();
   var dados = montarDados();
   enviar(s, dados.comandas, { proximoNumero: 3 });
-  var r = s.chamar({ chave: CHAVE, acao: 'limpar' });
+  var r = s.chamar({ acao: 'limpar' });
   assert.equal(r.ok, true, r.erro);
-  var st = s.chamar({ chave: CHAVE, acao: 'status' });
+  var st = s.chamar({ acao: 'status' });
   assert.equal(st.comandas, 0);
   assert.equal(st.proximoNumero, 1);
   assert.equal(linhasDe(s, 'Itens').length, 0);

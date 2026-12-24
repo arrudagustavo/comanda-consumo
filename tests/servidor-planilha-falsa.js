@@ -3,8 +3,8 @@
  * testar a sincronização no navegador, sem conta Google.
  *
  * Roda o google-apps-script/Codigo.gs de verdade sobre a planilha falsa.
- *   node tests/servidor-planilha-falsa.js [porta] [chave]
- *   Link para colar no app: http://127.0.0.1:8766/exec   Chave: teste123
+ *   node tests/servidor-planilha-falsa.js [porta]
+ *   Link para usar no app: http://127.0.0.1:8766/exec
  *
  * Como o Apps Script real, só aceita POST "simples" (sem consulta prévia de CORS).
  * Controles para simular problemas (somente teste):
@@ -20,8 +20,7 @@ var url = require('url');
 var falsa = require('./planilha-falsa.js');
 
 var porta = Number(process.argv[2]) || 8766;
-var chave = process.argv[3] || 'teste123';
-var s = falsa.carregarScript({ chave: chave });
+var s = falsa.carregarScript();
 var modo = { falha: '' };
 var contagem = { post: 0 };
 
@@ -74,5 +73,5 @@ http.createServer(function (req, res) {
     setTimeout(function () { json(res, 200, resposta); }, atraso);
   });
 }).listen(porta, '127.0.0.1', function () {
-  console.log('Planilha falsa em http://127.0.0.1:' + porta + '/exec  (chave: ' + chave + ')');
+  console.log('Planilha falsa em http://127.0.0.1:' + porta + '/exec');
 });

@@ -203,11 +203,6 @@ Planilha.prototype.deleteSheet = function (aba) {
 function carregarScript(opcoes) {
   opcoes = opcoes || {};
   var fonte = fs.readFileSync(ARQUIVO_SCRIPT, 'utf8');
-  if (opcoes.chave !== undefined) {
-    var trocado = fonte.replace(/^var CHAVE = '[^']*';/m, 'var CHAVE = ' + JSON.stringify(opcoes.chave) + ';');
-    if (trocado === fonte && opcoes.chave !== 'TROQUE-POR-UMA-SENHA') throw new Error('Não achei a linha da CHAVE no Codigo.gs');
-    fonte = trocado;
-  }
   var planilha = opcoes.planilha || new Planilha();
   var travas = { ativas: 0 };
   var contexto = vm.createContext({
