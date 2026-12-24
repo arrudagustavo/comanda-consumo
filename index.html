@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Comandas">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="Controle de comandas de consumo do bar da barbearia.">
+  <title>Comandas · Bar da Barbearia</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-tela="painel">
+
+  <!-- Conteúdo da tela atual (gerado pelo app.js) -->
+  <main id="tela" class="tela" tabindex="-1"></main>
+
+  <!-- Botão de ação principal, sempre no alcance do polegar -->
+  <div id="barra-acao" class="barra-acao"></div>
+
+  <!-- Navegação principal: 3 áreas -->
+  <nav class="abas" aria-label="Navegação principal">
+    <button type="button" class="aba" data-aba="painel" data-acao="aba" data-destino="#/">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h12v19l-3-2-3 2-3-2-3 2z"/><path d="M9 7.5h6M9 11.5h6M9 15.5h3.5"/></svg>
+      <span>Comandas</span>
+      <b class="aba-badge" id="badge-abertas" hidden></b>
+    </button>
+    <button type="button" class="aba" data-aba="historico" data-acao="aba" data-destino="#/historico">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+      <span>Histórico</span>
+    </button>
+    <button type="button" class="aba" data-aba="backup" data-acao="aba" data-destino="#/backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/><path d="M4 11.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+      <span>Backup</span>
+    </button>
+  </nav>
+
+  <!-- Aviso rápido após cada ação -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Janela inferior (formulários e confirmações) -->
+  <div id="modal" class="modal" hidden>
+    <div class="modal-fundo" data-acao="fechar-modal"></div>
+    <div id="folha" class="folha" role="dialog" aria-modal="true" aria-labelledby="modal-titulo"></div>
+  </div>
+
+  <noscript>
+    <p class="noscript">Este aplicativo precisa do JavaScript ativado no navegador.</p>
+  </noscript>
+
+  <script src="js/core.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
