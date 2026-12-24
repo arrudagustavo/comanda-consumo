@@ -3,7 +3,8 @@
 Aplicação web para controlar as comandas de consumo do bar da barbearia, feita para ser usada no **iPhone (Safari)** durante a noite de trabalho.
 
 - HTML + CSS + JavaScript puro, sem bibliotecas e sem etapa de build.
-- Dados salvos no **LocalStorage** do navegador (sem servidor, sem login).
+- Dados salvos na hora no **LocalStorage** do aparelho (rápido e funciona sem internet).
+- **Cópia automática no Google Planilhas**: cada alteração vai sozinha para uma planilha sua, com fila que espera a internet voltar. Se o iPhone perder os dados, tudo volta da planilha.
 - Funciona **offline** depois do primeiro acesso.
 - Pronta para publicar no **GitHub Pages**.
 
@@ -23,10 +24,16 @@ Comanda-Consumo/
 │   ├── core.js             Regras de negócio (comandas, totais, validação, CSV, backup)
 │   ├── storage.js          Gravação no LocalStorage com cópia reserva e recuperação
 │   ├── ui.js               Janelas, avisos rápidos, teclado do iPhone, arquivos
+│   ├── sync.js             Cópia automática para o Google Planilhas (fila offline)
 │   └── app.js              Telas, navegação e interações
+├── google-apps-script/
+│   └── Codigo.gs           Script que vai DENTRO da sua planilha (recebe as comandas)
 ├── icons/                  Ícones do aplicativo (180, 192 e 512 px)
 └── tests/
-    └── core.test.js        Testes automáticos das regras de negócio
+    ├── core.test.js                Testes das regras de negócio
+    ├── apps-script.test.js         Testes do script da planilha
+    ├── planilha-falsa.js           Imitação do Google Planilhas usada nos testes
+    └── servidor-planilha-falsa.js  "Planilha de mentira" para testar no navegador
 ```
 
 A regra de negócio fica isolada em `js/core.js` (não mexe na tela nem no armazenamento). Isso facilita evoluções futuras — por exemplo, trocar o LocalStorage por um servidor alterando só `storage.js`.
@@ -70,11 +77,16 @@ A regra de negócio fica isolada em `js/core.js` (não mexe na tela nem no armaz
 - Comandas fechadas agrupadas por data, com abertura, fechamento, quantidade de produtos e total.
 - Busca por nome ou número; detalhes em modo somente leitura.
 
+**Planilha do Google (cópia automática)**
+- Indicador no topo das telas: **Salvo 21:34** (verde), **Salvando…**, **3 sem enviar** (âmbar, sem internet), **Erro na planilha** (vermelho) ou **Sem planilha**. Tocar nele abre a tela de Backup.
+- Sem internet, as alterações ficam numa fila guardada no aparelho (sobrevive a fechar o app) e são enviadas sozinhas quando a conexão volta.
+- **ENVIAR AGORA**, **ABRIR A PLANILHA** e **TRAZER DADOS DA PLANILHA** (recupera tudo em um aparelho apagado ou novo).
+- A numeração nunca se repete: se a planilha estiver à frente (ex.: aparelho apagado), o app continua dela.
+
 **Backup / configurações**
 - Exportar backup **JSON** e planilha **CSV** (abre no Excel: `;`, vírgula decimal, acentos corretos). No iPhone abre o menu Compartilhar (Salvar em Arquivos, WhatsApp, AirDrop).
 - Importar backup JSON com resumo e confirmação antes de substituir.
-- Aviso de que os dados ficam no navegador do aparelho.
-- "Apagar todos os dados" (exige digitar APAGAR) para começar do zero após os testes.
+- "Apagar todos os dados" (exige digitar APAGAR). Com planilha conectada, há a opção de apagar também a planilha (para limpar testes); sem marcar, só o aparelho é limpo, a planilha guarda tudo e a numeração continua.
 
 **Segurança dos dados**
 - Cada alteração é salva imediatamente e conferida.
@@ -103,11 +115,76 @@ Testados no navegador com tela de iPhone Pro Max (430 × 932) e com testes autom
 
 Também verificados: preço diferente com confirmação, agrupamento por nome, desfazer, preencher preço pendente, remover/excluir produto, busca, alerta de nome duplicado, recuperação de dados corrompidos, layout com o teclado aberto e modo offline.
 
+**Planilha do Google** (testado no navegador com o script real rodando sobre uma planilha simulada, e com testes automáticos):
+
+| Cenário | Resultado |
+|---------|-----------|
+| Link errado, link `/dev` e chave errada → mensagem clara, nada é salvo | ✅ |
+| Conectar com 3 comandas no aparelho → as 3 aparecem nas abas Comandas e Itens | ✅ |
+| Lançar consumo → indicador "Salvando…" e, em ~2 s, "Salvo" com a planilha atualizada | ✅ |
+| DESFAZER depois do envio → a planilha volta ao valor anterior | ✅ |
+| Sem internet: lançar, abrir comanda, fechar e reabrir o app → "2 sem enviar"; internet volta → enviado sozinho em 4 s | ✅ |
+| iPhone apagado → conectar de novo → "TRAZER DA PLANILHA" → dados idênticos e numeração continua | ✅ |
+| Excluir comanda vazia e fechar comanda → refletido na planilha | ✅ |
+| Apagar tudo sem marcar a planilha → planilha intacta, próxima comanda continua a numeração | ✅ |
+| Apagar tudo marcando a planilha → os dois zerados; sem internet → nada é apagado | ✅ |
+| Chave trocada no script → indicador vermelho; corrigido → reenviado sozinho | ✅ |
+| Nomes como `=SOMA(1;2)` ou `001` → gravados como texto, voltam iguais | ✅ |
+
 Para rodar os testes automáticos (precisa do [Node.js](https://nodejs.org)):
 
 ```powershell
 node --test
 ```
+
+---
+
+## Cópia automática no Google Planilhas
+
+Recomendado. O aparelho continua sendo o "caixa" (rápido e funciona sem internet) e a planilha recebe uma cópia de cada alteração em poucos segundos.
+
+### Configurar (uma vez só, ~5 minutos, no computador)
+
+1. Crie uma planilha nova no Google Planilhas (<https://sheets.new>), com o nome que quiser, por exemplo **Comandas do Bar**.
+2. Na planilha, vá em **Extensões → Apps Script**.
+3. Apague o código que aparece e cole **todo** o conteúdo do arquivo [`google-apps-script/Codigo.gs`](google-apps-script/Codigo.gs).
+4. Na linha `var CHAVE = 'TROQUE-POR-UMA-SENHA';`, troque o texto entre aspas por uma senha sua (ex.: `var CHAVE = 'barbearia-2027-xyz';`). Clique no ícone de salvar.
+   - **Não** coloque a sua senha no arquivo do GitHub: troque só no Apps Script.
+5. Clique em **Implantar → Nova implantação**. Na engrenagem ao lado de "Selecionar tipo", escolha **App da Web**.
+   - **Executar como:** Eu
+   - **Quem pode acessar:** Qualquer pessoa
+6. Clique em **Implantar** e autorize o acesso à sua conta. Se aparecer "O Google não verificou este app", clique em **Avançado → Acessar (não seguro)**: o "app" é o seu próprio script, que só mexe nesta planilha.
+7. Copie o **URL do app da Web** (termina em `/exec`). Mande para o iPhone (por exemplo pelo WhatsApp para você mesmo).
+8. No iPhone, abra o app → **Backup** → cole o link e a chave → **CONECTAR PLANILHA**.
+
+Pronto: as abas **Comandas**, **Itens** e **Controle** são criadas sozinhas na planilha.
+
+> **Guarde o link e a chave** (por exemplo numa nota). São eles que trazem os dados de volta se o iPhone for apagado. O link pode ser visto de novo em **Implantar → Gerenciar implantações**.
+
+> **Conta do Google de empresa (Google Workspace):** se a opção "Qualquer pessoa" não aparecer, o administrador bloqueou. Use uma conta Gmail pessoal para a planilha.
+
+### O que vai para a planilha
+
+- **Comandas:** uma linha por comanda: número, cliente, status, abertura, fechamento, resumo dos produtos, unidades, produtos sem preço, total conhecido e se o total está completo.
+- **Itens:** uma linha por produto consumido (comanda, cliente, produto, quantidade, valor unitário, subtotal, `OK`/`PENDENTE`). Boa para filtros e tabelas dinâmicas.
+- **Controle:** próximo número de comanda e horário da última cópia.
+
+As colunas ocultas **ID** e **Dados** servem para restaurar o aplicativo: não edite nem apague. Para análises, crie **outras abas** (por exemplo com `=QUERY(Itens!A:H; ...)`). A planilha é uma **cópia**: correções devem ser feitas no aplicativo (alterações feitas direto na planilha não voltam para o app e são sobrescritas na próxima alteração daquela comanda).
+
+### Se o iPhone perder os dados (ou trocar de aparelho)
+
+1. Abra o app → **Backup** → cole o mesmo link e a mesma chave → **CONECTAR PLANILHA**.
+2. O app avisa que a planilha já tem comandas → **TRAZER DA PLANILHA** → confirme.
+3. Tudo volta, inclusive as comandas abertas, e a numeração continua de onde parou.
+
+### Atualizar o script no futuro
+
+Se um dia o `Codigo.gs` mudar: cole a nova versão no Apps Script, salve e use **Implantar → Gerenciar implantações → (lápis) → Versão: Nova versão → Implantar**. Assim o link continua o mesmo. (Uma "Nova implantação" geraria outro link.)
+
+### Limites
+
+- Pensado para **um aparelho** lançando. Se dois aparelhos alterarem a mesma comanda, vale a última alteração enviada.
+- O Google limita o uso gratuito, mas o volume de um bar fica muito abaixo do limite.
 
 ---
 
@@ -118,7 +195,7 @@ node --test
 1. Entre em <https://github.com> e crie uma conta, se ainda não tiver.
 2. Clique em **New repository** (botão verde). Dê um nome, por exemplo `comandas`, marque **Public** e clique em **Create repository**.
 3. Na página do repositório, clique em **uploading an existing file**.
-4. Arraste **todo o conteúdo** desta pasta (os arquivos `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll` e as pastas `css`, `js`, `icons`). A pasta `tests` é opcional.
+4. Arraste **todo o conteúdo** desta pasta (os arquivos `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `README.md` e as pastas `css`, `js`, `icons`, `google-apps-script`). A pasta `tests` é opcional; a pasta `.claude` não precisa.
    - Dica: o arquivo `.nojekyll` pode ficar oculto no Windows; ele é recomendado mas não obrigatório.
 5. Clique em **Commit changes**.
 6. Vá em **Settings → Pages**. Em **Branch**, escolha `main` e a pasta `/ (root)`. Clique em **Save**.
@@ -150,7 +227,7 @@ Depois ative em **Settings → Pages** (branch `main`, pasta `/ (root)`).
 
 ### Publicar uma nova versão
 
-Envie os arquivos alterados para o repositório e, em `sw.js`, aumente a versão (ex.: `comandas-v1.0.0` → `comandas-v1.0.1`). No iPhone, a versão nova é usada a partir da segunda abertura do app.
+Envie os arquivos alterados para o repositório e, em `sw.js`, aumente a versão (ex.: `comandas-v1.1.0` → `comandas-v1.1.1`). No iPhone, a versão nova é usada a partir da segunda abertura do app.
 
 ---
 
@@ -162,12 +239,12 @@ Envie os arquivos alterados para o repositório e, em `sw.js`, aumente a versão
 
 **Importante sobre os dados**
 
-- Os dados ficam **somente neste iPhone**, dentro do navegador. Não aparecem em outro aparelho.
-- O ícone da Tela de Início e o Safari guardam dados **separados**. Se começou a usar pelo Safari e depois criou o ícone, exporte o backup no Safari e importe no ícone.
-- Limpar os dados do Safari ("Limpar Histórico e Dados") pode **apagar as comandas**. O iPhone também pode apagar dados de sites que ficam muitos dias sem uso.
-- **Ao final de cada noite**, vá em **Backup → EXPORTAR BACKUP (JSON)** e salve em Arquivos ou envie para você mesmo pelo WhatsApp.
+- O app grava primeiro no iPhone, dentro do navegador. Com a planilha conectada, uma cópia vai sozinha para o Google: confira o indicador **Salvo HH:MM** no topo da tela.
+- O ícone da Tela de Início e o Safari guardam dados **separados**. Conecte a planilha **no ícone** (que é onde você vai usar).
+- Limpar os dados do Safari ou ficar muitos dias sem abrir o app pode apagar os dados do iPhone. Com a planilha, é só usar **TRAZER DADOS DA PLANILHA**.
+- Sem planilha conectada, exporte o backup (**Backup → EXPORTAR BACKUP (JSON)**) ao final de cada noite.
 
-**Antes da primeira noite de uso**, depois de testar à vontade, use **Backup → APAGAR TODOS OS DADOS** para começar com a numeração do #1.
+**Antes da primeira noite de uso**, depois de testar à vontade, use **Backup → APAGAR TODOS OS DADOS** marcando **Apagar também a planilha do Google**, para começar com a numeração do #1 e a planilha limpa.
 
 ---
 
@@ -181,6 +258,14 @@ python -m http.server 8765
 
 Depois acesse <http://localhost:8765> no navegador. (O modo offline fica desligado em `localhost` para facilitar o desenvolvimento; para testá-lo, acesse <http://localhost:8765/?sw=1>.)
 
+Para testar a cópia para a planilha sem conta Google, rode em outro terminal a planilha simulada (precisa do Node.js):
+
+```powershell
+node tests/servidor-planilha-falsa.js
+```
+
+No app, em **Backup**, use o link `http://127.0.0.1:8766/exec` e a chave `teste123`. O conteúdo das abas simuladas aparece em <http://127.0.0.1:8766/__planilha>.
+
 ---
 
 ## Possíveis evoluções
@@ -188,4 +273,5 @@ Depois acesse <http://localhost:8765> no navegador. (O modo offline fica desliga
 - Reabrir comanda fechada por engano (com senha ou registro do motivo).
 - Lista de produtos com preços padrão.
 - Relatório da noite (total por produto, por horário).
-- Sincronização entre aparelhos (exigiria um servidor).
+- Vários aparelhos lançando ao mesmo tempo (hoje vale a última alteração de cada comanda).
+- Resumo da noite calculado direto numa aba da planilha.

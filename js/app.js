@@ -17,10 +17,11 @@
   var core = C.core;
   var storage = C.storage;
   var ui = C.ui;
+  var sync = C.sync;
   var esc = ui.esc;
   var moeda = core.formatarMoeda;
 
-  var VERSAO_APP = '1.0.0';
+  var VERSAO_APP = '1.1.0';
   var DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
   var ICONE_VOLTAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
@@ -41,6 +42,8 @@
     itemCtx: null,      // { comandaId, itemId } da janela de produto aberta
     conflito: null,     // adição aguardando decisão sobre o preço
     importacao: null,   // backup lido aguardando confirmação
+    restauracao: null,  // dados baixados da planilha aguardando confirmação
+    conectando: false,
     aviso: null,        // { texto, tipo, fixo, salvamento }
     salvamentoFalhou: false,
     persistenciaPedida: false
@@ -159,6 +162,7 @@
     estado.dados = copia;
     estado.revisao += 1;
     persistir();
+    sync.registrarAlteracao(antes, estado.dados);
     if (!estado.persistenciaPedida) {
       estado.persistenciaPedida = true;
       storage.pedirPersistencia();
@@ -174,9 +178,11 @@
     var anterior = JSON.parse(token.antes);
     // A numeração nunca volta atrás (números não são reaproveitados).
     anterior.proximoNumero = Math.max(anterior.proximoNumero, core.proximoNumeroSeguro(estado.dados));
+    var atual = estado.dados;
     estado.dados = anterior;
     estado.revisao += 1;
     persistir();
+    sync.registrarAlteracao(atual, estado.dados);
     ui.fecharModal();
     render();
     ui.toast(mensagem || 'Alteração desfeita.', { tipo: 'info' });
@@ -320,6 +326,78 @@
       '<span class="card-pendente">+ ' + t.produtosSemPreco + ' sem preço</span>';
   }
 
+  /* ----------------------- Planilha do Google ---------------------- */
+
+  function quandoCurto(ts) {
+    return core.mesmoDia(ts, Date.now()) ? core.formatarHora(ts) : core.formatarData(ts).slice(0, 5);
+  }
+
+  function textoPlanilhaCurto(s) {
+    if (s.nivel === 'desligado') return 'Sem planilha';
+    if (s.nivel === 'erro') return 'Erro na planilha';
+    if (s.nivel === 'pendente') return s.pendentes + ' sem enviar';
+    if (s.nivel === 'enviando') return 'Salvando…';
+    return s.ultimaSyncEm ? 'Salvo ' + quandoCurto(s.ultimaSyncEm) : 'Planilha ok';
+  }
+
+  function textoPlanilhaLongo(s) {
+    if (s.nivel === 'desligado') return 'Planilha do Google não conectada. Toque para configurar.';
+    if (s.nivel === 'erro') return 'A planilha recusou o envio: ' + s.erro.mensagem;
+    if (s.nivel === 'pendente') return s.pendentes + ' ' + plural(s.pendentes, 'alteração aguardando', 'alterações aguardando') + ' internet para ir para a planilha.';
+    if (s.nivel === 'enviando') return 'Enviando para a planilha.';
+    return 'Tudo salvo na planilha' + (s.ultimaSyncEm ? ' às ' + core.formatarHora(s.ultimaSyncEm) : '') + '.';
+  }
+
+  /** Indicador pequeno (painel, histórico e comanda). Toque leva à tela de Backup. */
+  function htmlPillPlanilha() {
+    var s = sync.status();
+    return '<button type="button" class="pill-planilha nivel-' + s.nivel + '" data-acao="ir-backup" aria-label="' + esc(textoPlanilhaLongo(s)) + '">' +
+      '<span class="ponto" aria-hidden="true"></span><span class="pill-texto">' + esc(textoPlanilhaCurto(s)) + '</span></button>';
+  }
+
+  function htmlSituacaoPlanilha(s) {
+    var titulo;
+    var detalhe = '';
+    if (s.nivel === 'erro') {
+      titulo = 'A planilha recusou o envio';
+      detalhe = s.erro.mensagem + ' As alterações continuam guardadas neste aparelho e serão reenviadas.';
+    } else if (s.nivel === 'pendente') {
+      titulo = 'Sem conexão: ' + s.pendentes + ' ' + plural(s.pendentes, 'alteração aguardando', 'alterações aguardando');
+      detalhe = 'Estão guardadas neste aparelho e vão para a planilha sozinhas quando a internet voltar.';
+    } else if (s.nivel === 'enviando') {
+      titulo = 'Enviando para a planilha…';
+      detalhe = s.pendentes ? s.pendentes + ' ' + plural(s.pendentes, 'alteração', 'alterações') + ' na fila.' : '';
+    } else {
+      titulo = 'Tudo salvo na planilha';
+      detalhe = 'Cada alteração vai sozinha para a planilha em poucos segundos.';
+    }
+    return '<div class="situacao-planilha nivel-' + s.nivel + '"><span class="ponto" aria-hidden="true"></span><div>' +
+        '<strong>' + esc(titulo) + '</strong>' + (detalhe ? '<span>' + esc(detalhe) + '</span>' : '') +
+      '</div></div>' +
+      '<p class="situacao-ultima">Última cópia na planilha: <b>' + (s.ultimaSyncEm ? core.formatarDataHora(s.ultimaSyncEm) : 'ainda não enviada') + '</b></p>';
+  }
+
+  /** Atualiza só os indicadores, sem redesenhar a tela (não atrapalha quem está digitando). */
+  function atualizarIndicadores() {
+    var s = sync.status();
+    Array.prototype.forEach.call(document.querySelectorAll('.pill-planilha'), function (el) {
+      el.className = 'pill-planilha nivel-' + s.nivel;
+      el.setAttribute('aria-label', textoPlanilhaLongo(s));
+      var t = el.querySelector('.pill-texto');
+      if (t) t.textContent = textoPlanilhaCurto(s);
+    });
+    var sit = document.getElementById('planilha-situacao');
+    if (sit) sit.innerHTML = htmlSituacaoPlanilha(s);
+  }
+
+  /** A planilha informou numeração maior (ex.: aparelho apagado): passa a usá-la. */
+  function receberNumeroDaPlanilha(n) {
+    if (n <= estado.dados.proximoNumero) return;
+    estado.dados.proximoNumero = n;
+    persistir(); // sem mudar a revisão: o DESFAZER continua valendo
+    if (estado.rota.nome === 'backup' && !ui.modalAberto()) render();
+  }
+
   /* ---------------------------- Painel ---------------------------- */
 
   function renderPainel() {
@@ -327,7 +405,7 @@
     var r = core.resumirComandas(lista);
     tela.innerHTML = htmlAviso() +
       '<header class="cabecalho">' +
-        '<p class="sobretitulo">Bar da Barbearia · ' + esc(hojeTexto()) + '</p>' +
+        '<div class="cabecalho-linha"><p class="sobretitulo">Bar da Barbearia · ' + esc(hojeTexto()) + '</p>' + htmlPillPlanilha() + '</div>' +
         '<h1>Comandas abertas</h1>' +
       '</header>' +
       '<section class="resumo" aria-label="Resumo">' +
@@ -375,7 +453,7 @@
     var r = core.resumirComandas(lista);
     tela.innerHTML = htmlAviso() +
       '<header class="cabecalho">' +
-        '<p class="sobretitulo">Comandas fechadas</p>' +
+        '<div class="cabecalho-linha"><p class="sobretitulo">Comandas fechadas</p>' + htmlPillPlanilha() + '</div>' +
         '<h1>Histórico</h1>' +
       '</header>' +
       '<section class="resumo" aria-label="Resumo do histórico">' +
@@ -460,6 +538,7 @@
         '<h1 class="nome-cliente">' + esc(c.cliente) + '</h1>' +
         '<p class="horario">Abertura: <b>' + core.formatarDataHora(c.abertaEm) + '</b></p>' +
         (c.fechadaEm ? '<p class="horario">Fechamento: <b>' + core.formatarDataHora(c.fechadaEm) + '</b></p>' : '') +
+        '<div class="linha-planilha">' + htmlPillPlanilha() + '</div>' +
       '</header>' +
       (aberta ? '' : '<div class="faixa-fechada">COMANDA FECHADA · SOMENTE LEITURA<small>Não pode receber novos consumos.</small></div>') +
       htmlTotal(t) +
@@ -549,15 +628,22 @@
     var meta = storage.lerMeta();
     var qtdAbertas = abertas().length;
     var qtdFechadas = fechadas().length;
+    var conectada = sync.configurado();
     tela.innerHTML = htmlAviso() +
       '<header class="cabecalho">' +
         '<p class="sobretitulo">Backup e configurações</p>' +
         '<h1>Backup</h1>' +
       '</header>' +
-      '<section class="aviso-local">' + ICONE_INFO + '<div>' +
-        '<p><strong>Os dados ficam salvos somente neste aparelho, dentro do navegador.</strong></p>' +
-        '<p>Limpar os dados do Safari (histórico e dados de sites) pode apagar todas as comandas. Faça um backup ao final de cada noite.</p>' +
-      '</div></section>' +
+      (conectada
+        ? '<section class="aviso-local aviso-ok">' + ICONE_INFO + '<div>' +
+            '<p><strong>Os dados ficam neste aparelho e uma cópia vai sozinha para a sua planilha do Google.</strong></p>' +
+            '<p>Se o aparelho perder os dados, conecte a planilha de novo e toque em <strong>TRAZER DADOS DA PLANILHA</strong>.</p>' +
+          '</div></section>'
+        : '<section class="aviso-local">' + ICONE_INFO + '<div>' +
+            '<p><strong>Os dados ficam salvos somente neste aparelho, dentro do navegador.</strong></p>' +
+            '<p>Limpar os dados do Safari pode apagar todas as comandas. Conecte uma planilha do Google para ter uma cópia automática.</p>' +
+          '</div></section>') +
+      htmlCartaoPlanilha() +
       '<section class="cartao">' +
         '<p class="cartao-titulo">Situação</p>' +
         '<div class="estatisticas">' +
@@ -595,6 +681,46 @@
       '</section>' +
       '<p class="versao">Comandas · versão ' + VERSAO_APP + '</p>';
     definirBarra('');
+  }
+
+  function htmlCartaoPlanilha() {
+    var cfg = sync.config();
+    if (cfg) {
+      return '<section class="cartao cartao-planilha">' +
+        '<p class="cartao-titulo">Planilha do Google · cópia automática</p>' +
+        '<div id="planilha-situacao">' + htmlSituacaoPlanilha(sync.status()) + '</div>' +
+        '<button type="button" class="botao botao-secundario botao-grande botao-cheio" data-acao="sincronizar-agora">ENVIAR AGORA</button>' +
+        (cfg.planilhaUrl ? '<a class="botao botao-secundario botao-grande botao-cheio" href="' + esc(cfg.planilhaUrl) + '" target="_blank" rel="noopener">ABRIR A PLANILHA</a>' : '') +
+        '<button type="button" class="botao botao-secundario botao-grande botao-cheio" data-acao="restaurar-planilha">TRAZER DADOS DA PLANILHA</button>' +
+        '<p class="texto-suave centro" style="margin-top:10px">Use se o aparelho perdeu os dados ou se trocou de iPhone.</p>' +
+        '<div class="centro"><button type="button" class="botao-link" data-acao="desconectar-planilha">Desconectar planilha</button></div>' +
+      '</section>';
+    }
+    return '<section class="cartao cartao-planilha">' +
+      '<p class="cartao-titulo">Planilha do Google · cópia automática</p>' +
+      '<p class="texto-suave" style="margin-bottom:12px">Cada alteração vai sozinha para uma planilha sua. Sem internet, as alterações esperam aqui e são enviadas depois.</p>' +
+      '<form class="form" data-form="conectar-planilha" novalidate autocomplete="off">' +
+        '<label class="campo"><span class="campo-rotulo">Link do App da Web</span>' +
+          '<input class="entrada" name="url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next">' +
+        '</label>' +
+        '<label class="campo"><span class="campo-rotulo">Chave (senha escrita no script)</span>' +
+          '<input class="entrada" name="chave" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="200">' +
+        '</label>' +
+        '<p class="erro-campo" id="erro-planilha" hidden></p>' +
+        '<button type="submit" class="botao botao-primario botao-grande botao-cheio" id="botao-conectar">CONECTAR PLANILHA</button>' +
+      '</form>' +
+      '<details class="passos">' +
+        '<summary>Como criar a planilha (uma vez só, uns 5 minutos)</summary>' +
+        '<ol>' +
+          '<li>No computador, crie uma planilha nova no Google Planilhas (ex.: “Comandas do Bar”).</li>' +
+          '<li>Menu <strong>Extensões → Apps Script</strong>. Apague o que estiver lá e cole o conteúdo do arquivo <strong>google-apps-script/Codigo.gs</strong> do projeto.</li>' +
+          '<li>Na linha <strong>var CHAVE</strong>, troque o texto entre aspas por uma senha sua. Salve.</li>' +
+          '<li><strong>Implantar → Nova implantação → App da Web</strong>. Executar como: <strong>Eu</strong>. Quem pode acessar: <strong>Qualquer pessoa</strong>. Implante e autorize (se aparecer “app não verificado”: Avançado → Acessar).</li>' +
+          '<li>Copie o <strong>URL do app da Web</strong> (termina em /exec), mande para o iPhone e cole aqui com a chave.</li>' +
+        '</ol>' +
+        '<p class="texto-suave">Guarde o link e a chave: são eles que trazem os dados de volta se o aparelho for apagado.</p>' +
+      '</details>' +
+    '</section>';
   }
 
   /* ================================================================== */
@@ -1157,6 +1283,7 @@
     estado.dados = novos;
     estado.revisao += 1;
     persistir();
+    sync.marcarTudo(); // envia o que veio do arquivo (nada é apagado da planilha)
     estado.importacao = null;
     estado.busca = { painel: '', historico: '' };
     ui.fecharModal();
@@ -1165,10 +1292,16 @@
   }
 
   function abrirApagarTudo() {
+    var conectada = sync.configurado();
+    var pendentes = conectada ? sync.status().pendentes : 0;
     ui.abrirModal(
       '<form class="form" data-form="apagar-tudo" novalidate autocomplete="off">' +
         cabecalhoFolha('Apagar todos os dados?', null) +
-        '<div class="alerta alerta-vermelho">Isso apaga <strong>TODAS as comandas</strong> (abertas e histórico) deste aparelho e recomeça a numeração do #1. Não pode ser desfeito.</div>' +
+        (conectada
+          ? '<div class="alerta alerta-vermelho">Isso apaga <strong>TODAS as comandas</strong> (abertas e histórico) <strong>deste aparelho</strong>. Não pode ser desfeito.</div>' +
+            '<label class="opcao"><input type="checkbox" name="limparPlanilha"><span><strong>Apagar também a planilha do Google</strong><small>Marque só para apagar testes. Sem marcar, a planilha continua com tudo e a numeração segue de onde parou.</small></span></label>' +
+            (pendentes ? '<div class="alerta alerta-ambar">' + pendentes + ' ' + plural(pendentes, 'alteração ainda não foi enviada', 'alterações ainda não foram enviadas') + ' para a planilha e ' + plural(pendentes, 'será perdida', 'serão perdidas') + '.</div>' : '')
+          : '<div class="alerta alerta-vermelho">Isso apaga <strong>TODAS as comandas</strong> (abertas e histórico) deste aparelho e recomeça a numeração do #1. Não pode ser desfeito.</div>') +
         (estado.dados.comandas.length ? '<button type="button" class="botao botao-secundario botao-grande botao-cheio" data-acao="exportar-json" style="margin-bottom:14px">EXPORTAR BACKUP ANTES</button>' : '') +
         '<label class="campo"><span class="campo-rotulo">Para confirmar, digite APAGAR</span>' +
           '<input class="entrada" id="f-apagar" name="confirmacao" type="text" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" autocomplete="off">' +
@@ -1188,14 +1321,176 @@
       mostrarErro(form, 'erro-apagar', 'Digite APAGAR para confirmar.', entrada);
       return;
     }
-    estado.dados = core.dadosVazios();
+    var marcado = campo(form, 'limparPlanilha');
+    var limparPlanilha = !!(marcado && marcado.checked);
+
+    function efetivar() {
+      var anterior = estado.dados;
+      estado.dados = core.dadosVazios();
+      // Se a planilha continua com as comandas, a numeração segue (números não se repetem).
+      if (sync.configurado() && !limparPlanilha) estado.dados.proximoNumero = core.proximoNumeroSeguro(anterior);
+      estado.revisao += 1;
+      persistir();
+      sync.limparFila();
+      storage.salvarMeta({});
+      estado.busca = { painel: '', historico: '' };
+      ui.fecharModal();
+      irPara('#/', true);
+      ui.toast(limparPlanilha ? 'Dados do aparelho e da planilha apagados.' : 'Todos os dados deste aparelho foram apagados.', { tipo: 'info' });
+    }
+
+    if (!limparPlanilha) {
+      efetivar();
+      return;
+    }
+    var botao = form.querySelector('#botao-apagar');
+    botao.disabled = true;
+    botao.textContent = 'APAGANDO A PLANILHA…';
+    sync.limparPlanilha().then(efetivar, function (e) {
+      botao.disabled = false;
+      botao.textContent = 'APAGAR TUDO';
+      mostrarErro(form, 'erro-apagar', 'Não foi possível apagar a planilha: ' + e.message.replace(/\.$/, '') + '. Nada foi apagado.');
+    });
+  }
+
+  /* ----------------------- Planilha: ações ------------------------ */
+
+  function enviarConectar(form) {
+    if (estado.conectando) return;
+    limparErros(form);
+    var entradaUrl = campo(form, 'url');
+    var entradaChave = campo(form, 'chave');
+    try {
+      sync.validarUrl(entradaUrl.value);
+    } catch (e) {
+      mostrarErro(form, 'erro-planilha', e.message, entradaUrl);
+      return;
+    }
+    if (!entradaChave.value.trim()) {
+      mostrarErro(form, 'erro-planilha', 'Digite a chave (a mesma senha escrita no script).', entradaChave);
+      return;
+    }
+    var botao = form.querySelector('#botao-conectar');
+    estado.conectando = true;
+    botao.disabled = true;
+    botao.textContent = 'CONECTANDO…';
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+
+    sync.conectar(entradaUrl.value, entradaChave.value).then(function () {
+      estado.conectando = false;
+      if (estado.rota.nome === 'backup' && !ui.modalAberto()) render();
+      ui.toast('✓ Planilha conectada. Enviando as comandas…', { tipo: 'ok' });
+      return sync.sincronizar().then(function (resp) {
+        var locais = estado.dados.comandas.length;
+        if (resp && resp.comandas > locais) abrirOfertaRestaurar(resp.comandas, locais);
+        else ui.toast('✓ Tudo enviado para a planilha.', { tipo: 'ok' });
+      }, function (e) {
+        ui.toast('Planilha conectada, mas o envio falhou: ' + e.message + ' Vamos tentar de novo sozinhos.', { tipo: 'erro', duracao: 7000 });
+      });
+    }, function (e) {
+      estado.conectando = false;
+      botao.disabled = false;
+      botao.textContent = 'CONECTAR PLANILHA';
+      mostrarErro(form, 'erro-planilha', e.message);
+    });
+  }
+
+  function abrirOfertaRestaurar(naPlanilha, locais) {
+    ui.abrirModal(
+      cabecalhoFolha('A planilha já tem comandas', null) +
+      '<div class="confirma-box">' +
+        '<div class="confirma-linha"><span>Comandas na planilha</span><strong>' + naPlanilha + '</strong></div>' +
+        '<div class="confirma-linha"><span>Comandas neste aparelho</span><strong>' + locais + '</strong></div>' +
+      '</div>' +
+      '<p class="texto">Quer trazer para este aparelho as comandas que estão na planilha?</p>' +
+      '<p class="texto-suave">Tudo o que estava neste aparelho já foi enviado para a planilha, então nada se perde.</p>' +
+      '<div class="folha-rodape">' +
+        '<button type="button" class="botao botao-primario botao-grande botao-cheio" data-acao="restaurar-planilha">TRAZER DA PLANILHA</button>' +
+        '<button type="button" class="botao botao-texto botao-cheio" data-acao="fechar-modal">Agora não</button>' +
+      '</div>'
+    );
+  }
+
+  function restaurarDaPlanilha() {
+    ui.abrirModal(
+      cabecalhoFolha('Trazer dados da planilha', null) +
+      '<p class="texto" id="restaurar-carregando">Conferindo a planilha… Aguarde alguns segundos.</p>' +
+      '<div class="folha-rodape"><button type="button" class="botao botao-texto botao-cheio" data-acao="fechar-modal">Cancelar</button></div>'
+    );
+    var aindaEsperando = function () { return ui.modalAberto() && document.getElementById('restaurar-carregando'); };
+    // Primeiro envia o que estiver pendente, para nada deste aparelho se perder.
+    var antes = sync.status().pendentes ? sync.sincronizar() : Promise.resolve();
+    antes.then(function () { return sync.baixar(); }).then(function (resp) {
+      if (!aindaEsperando()) return;
+      var r = core.validarDados(resp.dados);
+      estado.restauracao = { dados: r.dados, corrigido: r.avisos.length > 0, avisos: r.avisos.length + (resp.avisos || []).length };
+      abrirConfirmarRestauracao();
+    }).catch(function (e) {
+      if (!aindaEsperando()) return;
+      ui.abrirModal(
+        cabecalhoFolha('Não foi possível trazer os dados', null) +
+        '<div class="alerta alerta-vermelho">' + esc((e && e.message) || String(e)) + '</div>' +
+        '<p class="texto-suave">Nada foi alterado neste aparelho. Confira a internet e tente de novo.</p>' +
+        '<div class="folha-rodape"><button type="button" class="botao botao-secundario botao-grande botao-cheio" data-acao="fechar-modal">ENTENDI</button></div>'
+      );
+    });
+  }
+
+  function abrirConfirmarRestauracao() {
+    var rest = estado.restauracao;
+    var qtdAbertas = rest.dados.comandas.filter(function (c) { return c.status === core.ABERTA; }).length;
+    ui.abrirModal(
+      cabecalhoFolha('Trazer dados da planilha?', null) +
+      '<div class="confirma-box">' +
+        '<div class="confirma-linha"><span>Comandas na planilha</span><strong>' + rest.dados.comandas.length + ' (' + qtdAbertas + ' ' + plural(qtdAbertas, 'aberta', 'abertas') + ')</strong></div>' +
+        '<div class="confirma-linha"><span>Comandas neste aparelho</span><strong>' + estado.dados.comandas.length + '</strong></div>' +
+        '<div class="confirma-linha"><span>Próximo número</span><strong>#' + Math.max(rest.dados.proximoNumero, core.proximoNumeroSeguro(estado.dados)) + '</strong></div>' +
+      '</div>' +
+      (rest.avisos ? '<div class="alerta alerta-ambar">' + rest.avisos + ' ' + plural(rest.avisos, 'registro precisou', 'registros precisaram') + ' de correção automática.</div>' : '') +
+      '<div class="alerta alerta-vermelho">As comandas deste aparelho serão <strong>substituídas</strong> pelas da planilha (tudo daqui já foi enviado para lá).</div>' +
+      '<div class="folha-rodape">' +
+        '<button type="button" class="botao botao-primario botao-grande botao-cheio" data-acao="confirmar-restaurar" data-atraso="700">SIM, TRAZER DA PLANILHA</button>' +
+        '<button type="button" class="botao botao-texto botao-cheio" data-acao="fechar-modal">Cancelar</button>' +
+      '</div>'
+    );
+  }
+
+  function confirmarRestaurar() {
+    var rest = estado.restauracao;
+    if (!rest) return;
+    var novos = JSON.parse(JSON.stringify(rest.dados));
+    novos.proximoNumero = Math.max(core.proximoNumeroSeguro(novos), core.proximoNumeroSeguro(estado.dados));
+    estado.dados = novos;
     estado.revisao += 1;
     persistir();
-    storage.salvarMeta({});
+    // Se algo foi corrigido (ex.: número repetido), devolve a versão corrigida para a planilha.
+    if (rest.corrigido) sync.marcarTudo(); else sync.limparFila();
+    estado.restauracao = null;
     estado.busca = { painel: '', historico: '' };
     ui.fecharModal();
     irPara('#/', true);
-    ui.toast('Todos os dados foram apagados.', { tipo: 'info' });
+    ui.toast('✓ Dados trazidos da planilha: ' + novos.comandas.length + ' ' + plural(novos.comandas.length, 'comanda', 'comandas') + '.', { tipo: 'ok' });
+  }
+
+  function sincronizarAgora() {
+    sync.sincronizar().then(function () {
+      ui.toast('✓ Tudo salvo na planilha.', { tipo: 'ok' });
+    }, function (e) {
+      ui.toast('Não foi possível enviar: ' + e.message + ' As alterações continuam guardadas aqui.', { tipo: 'erro', duracao: 7000 });
+    });
+  }
+
+  function abrirDesconectar() {
+    var pendentes = sync.status().pendentes;
+    ui.abrirModal(
+      cabecalhoFolha('Desconectar a planilha?', null) +
+      '<p class="texto">O aparelho para de enviar cópias para a planilha. <strong>Nada é apagado</strong>: nem a planilha, nem as comandas deste aparelho.</p>' +
+      (pendentes ? '<div class="alerta alerta-ambar">' + pendentes + ' ' + plural(pendentes, 'alteração ainda não foi enviada', 'alterações ainda não foram enviadas') + ' e não ' + plural(pendentes, 'irá', 'irão') + ' para a planilha.</div>' : '') +
+      '<div class="folha-rodape">' +
+        '<button type="button" class="botao botao-perigo botao-grande botao-cheio" data-acao="confirmar-desconectar" data-atraso="600">SIM, DESCONECTAR</button>' +
+        '<button type="button" class="botao botao-secundario botao-grande botao-cheio" data-acao="fechar-modal">CANCELAR</button>' +
+      '</div>'
+    );
   }
 
   /* ================================================================== */
@@ -1296,7 +1591,20 @@
       entrada.click();
     },
     'confirmar-importar': confirmarImportar,
-    'apagar-tudo': abrirApagarTudo
+    'apagar-tudo': abrirApagarTudo,
+    'ir-backup': function () {
+      if (estado.rota.nome !== 'backup') irPara('#/backup', estado.rota.nome !== 'comanda');
+    },
+    'sincronizar-agora': sincronizarAgora,
+    'restaurar-planilha': restaurarDaPlanilha,
+    'confirmar-restaurar': confirmarRestaurar,
+    'desconectar-planilha': abrirDesconectar,
+    'confirmar-desconectar': function () {
+      sync.desconectar();
+      ui.fecharModal();
+      render();
+      ui.toast('Planilha desconectada. Nada foi apagado.', { tipo: 'info' });
+    }
   };
 
   var FORMULARIOS = {
@@ -1305,7 +1613,8 @@
     'item-adicionar': enviarItemAdicionar,
     'item-remover': enviarItemRemover,
     'item-preco': enviarItemPreco,
-    'apagar-tudo': enviarApagarTudo
+    'apagar-tudo': enviarApagarTudo,
+    'conectar-planilha': enviarConectar
   };
 
   /* ================================================================== */
@@ -1362,6 +1671,11 @@
     document.addEventListener('keydown', function (ev) {
       var t = ev.target;
       if (ev.key === 'Enter') {
+        if (t.name === 'url' && t.form && t.form.getAttribute('data-form') === 'conectar-planilha') {
+          ev.preventDefault();
+          campo(t.form, 'chave').focus();
+          return;
+        }
         if (t.id === 'f-produto') {
           // "Próximo": do produto vai para o preço.
           ev.preventDefault();
@@ -1410,6 +1724,10 @@
 
     // Alteração feita em outra aba do navegador: recarrega para não sobrescrever.
     window.addEventListener('storage', function (ev) {
+      if (ev.key === sync.CHAVE_FILA || ev.key === sync.CHAVE_CONFIG) {
+        atualizarIndicadores();
+        return;
+      }
       if (ev.key !== storage.CHAVE && ev.key !== null) return;
       executar(function () {
         carregarDados();
@@ -1450,6 +1768,11 @@
     ui.iniciar();
     ligarEventos();
     executar(carregarDados);
+    sync.iniciar({
+      obterDados: function () { return estado.dados; },
+      aoMudar: atualizarIndicadores,
+      aoReceberNumero: receberNumeroDaPlanilha
+    });
     estado.rota = lerRota();
     executar(render);
     registrarServiceWorker();

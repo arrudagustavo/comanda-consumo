@@ -4,9 +4,10 @@
  * Estratégia: responde na hora com a cópia guardada e, em paralelo, busca a
  * versão mais nova na internet para a próxima abertura.
  * Ao publicar uma nova versão, altere VERSAO abaixo.
- * (Os dados das comandas ficam no LocalStorage e NÃO passam por aqui.)
+ * (Os dados das comandas ficam no LocalStorage e o envio para a planilha do
+ * Google é feito direto pelo app: nada disso passa por aqui.)
  */
-var VERSAO = 'comandas-v1.0.0';
+var VERSAO = 'comandas-v1.1.0';
 var ARQUIVOS = [
   './',
   './index.html',
@@ -14,6 +15,7 @@ var ARQUIVOS = [
   './js/core.js',
   './js/storage.js',
   './js/ui.js',
+  './js/sync.js',
   './js/app.js',
   './manifest.webmanifest',
   './icons/icon-180.png',
